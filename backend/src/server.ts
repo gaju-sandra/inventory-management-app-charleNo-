@@ -11,6 +11,7 @@ import { stockRoutes } from './routes/stock';
 import { creditRoutes } from './routes/credit';
 import { cashRoutes } from './routes/cash';
 import { reportRoutes } from './routes/reports';
+import { syncRoutes } from './routes/sync';
 import { startAutoRemind } from './autoRemind';
 
 const app = Fastify({ logger: true });
@@ -46,6 +47,7 @@ app.register(stockRoutes);
 app.register(creditRoutes);
 app.register(cashRoutes);
 app.register(reportRoutes);
+app.register(syncRoutes);
 
 const port = Number(process.env.PORT ?? 4000);
 app

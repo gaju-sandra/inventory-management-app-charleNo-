@@ -13,7 +13,11 @@ const StatusQuery = z.object({ status: z.enum(['open', 'paid', 'cancelled']).opt
 // Paying back credit: cash, MoMo or bank, never "credit" again
 const PayBody = z.object({
   pays: zPays.refine((ps) => ps.every((p) => p.method !== 'credit'), 'Cannot pay credit with credit'),
+  ts: z.coerce.date().optional(), // when it was paid (the phone may send it later)
 });
+
+// A payment can't be in the future
+const paidTime = (ts?: Date) => (ts && ts < new Date() ? ts : new Date());
 
 export async function creditRoutes(app: FastifyInstance) {
   // ================= Customers who owe the shop =================
@@ -44,13 +48,15 @@ export async function creditRoutes(app: FastifyInstance) {
     const r = await db.receivable.findUnique({ where: { id }, include: { customer: true } });
     if (!r) throw new AppError(404, 'NOT_FOUND', 'Not found');
     if (r.status !== 'open') throw new AppError(409, 'INVALID_STATE', `This is already ${r.status}`);
-    const pays = checkSplit(PayBody.parse(req.body).pays, r.amount);
+    const body = PayBody.parse(req.body);
+    const pays = checkSplit(body.pays, r.amount);
+    const ts = paidTime(body.ts);
     const userId = await currentUserId();
 
     return db.$transaction(async (tx) => {
       const paid = await tx.receivable.update({
         where: { id },
-        data: { status: 'paid', paidAt: new Date(), payments: { create: pays } },
+        data: { status: 'paid', paidAt: ts, payments: { create: pays.map((p) => ({ ...p, ts })) } },
       });
       await tx.activityLog.create({
         data: { userId, record: receivableLabel(r.number), what: 'paid', to: paysText(pays), type: 'payment', note: r.customer.name },
@@ -115,13 +121,15 @@ export async function creditRoutes(app: FastifyInstance) {
     const b = await db.payable.findUnique({ where: { id }, include: { supplier: true } });
     if (!b) throw new AppError(404, 'NOT_FOUND', 'Not found');
     if (b.status !== 'open') throw new AppError(409, 'INVALID_STATE', `This is already ${b.status}`);
-    const pays = checkSplit(PayBody.parse(req.body).pays, b.amount);
+    const body = PayBody.parse(req.body);
+    const pays = checkSplit(body.pays, b.amount);
+    const ts = paidTime(body.ts);
     const userId = await currentUserId();
 
     return db.$transaction(async (tx) => {
       const paid = await tx.payable.update({
         where: { id },
-        data: { status: 'paid', paidAt: new Date(), payments: { create: pays } },
+        data: { status: 'paid', paidAt: ts, payments: { create: pays.map((p) => ({ ...p, ts })) } },
       });
       await tx.activityLog.create({
         data: { userId, record: payableLabel(b.number), what: 'paid', to: paysText(pays), type: 'payment', note: b.supplier.name },

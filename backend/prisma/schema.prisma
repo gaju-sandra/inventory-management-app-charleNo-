@@ -252,3 +252,15 @@ model ActivityLog {
 
   @@index([ts])
 }
+// ---------- Offline phone: actions already received through POST /sync ----------
+// The phone gives every action its own clientId. If the same action arrives twice
+// (the signal dropped before the phone got the answer), we send back the saved answer
+// instead of doing it again. recordId lets later actions point to a record made offline.
+
+model SyncOp {
+  clientId String   @id
+  type     String // sale, customer, cash-count...
+  recordId String? // server id of the record it made or changed
+  result   Json // the answer the phone got
+  ts       DateTime @default(now())
+}
