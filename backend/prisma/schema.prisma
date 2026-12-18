@@ -1,0 +1,253 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Fixed lists (enums) ----------
+
+enum Role {
+  admin // owner, bookkeeper
+  staff // shop attendant
+}
+
+enum PayMethod {
+  cash
+  airtel
+  mtn
+  bank
+  credit
+}
+
+enum EntryStatus {
+  ok
+  adjusted // corrected, original kept in `orig`
+  reversed // cancelled, left out of totals
+}
+
+enum DebtStatus {
+  open
+  paid
+  cancelled
+}
+
+// ---------- Shop and people ----------
+
+model Settings {
+  id         Int     @id @default(1) // always one row
+  shopName   String  @default("My shop")
+  currency   String  @default("RWF")
+  float      Int     @default(20000) // cash left in the till each morning
+  remindDays Int     @default(2)
+  autoSms    Boolean @default(false)
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  phone        String    @unique
+  pinHash      String // never store the PIN itself
+  role         Role      @default(staff)
+  title        String?
+  lastActiveAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  sales        Sale[]
+  stockEntries StockEntry[]
+  cashCounts   CashCount[]
+  activity     ActivityLog[]
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  termsDays Int      @default(14) // days we get to pay them
+  createdAt DateTime @default(now())
+
+  stockEntries StockEntry[]
+  payables     Payable[]
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  createdAt DateTime @default(now())
+
+  sales       Sale[]
+  receivables Receivable[]
+}
+
+// ---------- Stock ----------
+
+model Category {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  shape      String   @default("other") // picture: tee, shirt, trousers...
+  codePrefix String   @unique // "TS" -> codes TS-101, TS-102...
+  createdAt  DateTime @default(now())
+
+  products Product[]
+}
+
+model Product {
+  id           String    @id @default(cuid())
+  code         String    @unique // what staff type, e.g. TS-101
+  name         String
+  size         String?
+  color        String?
+  category     Category  @relation(fields: [categoryId], references: [id])
+  categoryId   String
+  cost         Int // average purchase price
+  sell         Int // normal selling price
+  min          Int // lowest bargain price
+  qty          Int       @default(0) // in stock now
+  reorderLevel Int       @default(3)
+  orderedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sales        Sale[]
+  stockEntries StockEntry[]
+}
+
+// ---------- Money in: sales ----------
+
+model Sale {
+  id         String      @id @default(cuid())
+  number     Int         @unique @default(autoincrement()) // shown as S-1001
+  ts         DateTime    @default(now())
+  product    Product     @relation(fields: [productId], references: [id])
+  productId  String
+  qty        Int
+  price      Int // price per item actually agreed (after bargaining)
+  listPrice  Int // the product's normal price at that moment
+  cost       Int // cost per item at that moment, for profit
+  customer   Customer?   @relation(fields: [customerId], references: [id])
+  customerId String?
+  by         User        @relation(fields: [byUserId], references: [id])
+  byUserId   String
+  status     EntryStatus @default(ok)
+  orig       Json? // copy of the sale before a correction
+  receipt    Json? // { via, to, ts } once a receipt is sent
+  clientId   String?     @unique // from the phone, so a retry is not saved twice
+
+  payments   Payment[]
+  receivable Receivable?
+}
+
+// ---------- Money out: stock bought ----------
+
+model StockEntry {
+  id         String      @id @default(cuid())
+  number     Int         @unique @default(autoincrement()) // shown as R-201
+  ts         DateTime    @default(now())
+  product    Product     @relation(fields: [productId], references: [id])
+  productId  String
+  qty        Int
+  cost       Int // price per item paid to the supplier
+  supplier   Supplier?   @relation(fields: [supplierId], references: [id])
+  supplierId String?
+  by         User        @relation(fields: [byUserId], references: [id])
+  byUserId   String
+  status     EntryStatus @default(ok)
+  orig       Json?
+  clientId   String?     @unique
+
+  payments Payment[]
+  payable  Payable?
+}
+
+// ---------- One row per payment part (split payments) ----------
+// A sale paid 10,000 cash + 5,000 MTN has two Payment rows.
+// Exactly one of the four links is filled in.
+
+model Payment {
+  id     String    @id @default(cuid())
+  ts     DateTime  @default(now())
+  method PayMethod
+  amount Int
+
+  sale         Sale?       @relation(fields: [saleId], references: [id])
+  saleId       String?
+  stockEntry   StockEntry? @relation(fields: [stockEntryId], references: [id])
+  stockEntryId String?
+  receivable   Receivable? @relation(fields: [receivableId], references: [id])
+  receivableId String? // a customer paying back credit
+  payable      Payable?    @relation(fields: [payableId], references: [id])
+  payableId    String? // us paying a supplier bill
+}
+
+// ---------- Credit ----------
+
+model Receivable {
+  // a customer owes the shop
+  id             String     @id @default(cuid())
+  number         Int        @unique @default(autoincrement()) // C-1
+  sale           Sale       @relation(fields: [saleId], references: [id])
+  saleId         String     @unique
+  customer       Customer   @relation(fields: [customerId], references: [id])
+  customerId     String
+  amount         Int
+  due            DateTime
+  status         DebtStatus @default(open)
+  paidAt         DateTime?
+  remindedAt     DateTime?
+  autoRemindedAt DateTime?
+
+  payments Payment[]
+}
+
+model Payable {
+  // the shop owes a supplier
+  id           String     @id @default(cuid())
+  number       Int        @unique @default(autoincrement()) // B-101
+  stockEntry   StockEntry @relation(fields: [stockEntryId], references: [id])
+  stockEntryId String     @unique
+  supplier     Supplier   @relation(fields: [supplierId], references: [id])
+  supplierId   String
+  amount       Int
+  due          DateTime
+  status       DebtStatus @default(open)
+  paidAt       DateTime?
+
+  payments Payment[]
+}
+
+// ---------- End of day ----------
+
+model CashCount {
+  id       String   @id @default(cuid())
+  number   Int      @unique @default(autoincrement()) // K-101
+  day      DateTime @db.Date
+  ts       DateTime @default(now())
+  by       User     @relation(fields: [byUserId], references: [id])
+  byUserId String
+  float    Int
+  expected Int
+  counted  Int
+  diff     Int // counted - expected
+  note     String? // required by the API when diff is not 0
+  notes    Json // { "5000": 3, "1000": 4, ... }
+}
+
+// ---------- Nothing is deleted: every change is written here ----------
+
+model ActivityLog {
+  id     String   @id @default(cuid())
+  ts     DateTime @default(now())
+  who    User?    @relation(fields: [userId], references: [id])
+  userId String? // empty when the system did it (automatic reminder)
+  record String // e.g. "S-1001"
+  what   String // e.g. "price"
+  from   String?
+  to     String?
+  type   String // sale, stock, payment, edit, reverse, reminder...
+  note   String?
+
+  @@index([ts])
+}
