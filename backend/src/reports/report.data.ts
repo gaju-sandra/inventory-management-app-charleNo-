@@ -1,11 +1,14 @@
 import type { PayMethod } from '@prisma/client';
-import { db } from './db';
-import { dayStart, todayKigali, daysUntil } from './dates';
-import { METHODS, paysText } from './payments';
-import { saleLabel, receivableLabel, payableLabel, stockLabel } from './labels';
+import { db } from '../shared/db';
+import { dayStart, todayKigali, daysUntil } from '../shared/dates';
+import { METHODS, paysText } from '../shared/payments';
+import { getShop } from '../settings/shop';
+import { saleLabel, receivableLabel, payableLabel, stockLabel } from '../shared/labels';
 
 // Everything the Reports screen and the Excel/PDF files need, for the last 7 or 30 days.
 // Reversed sales are left out of every total.
+
+const STATUS = { ok: 'Recorded', adjusted: 'Corrected', reversed: 'Reversed' };
 
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 
@@ -20,8 +23,8 @@ export async function reportData(days: 7 | 30) {
   let from = to;
   for (let i = 1; i < days; i++) from = prevDay(from); // 7 days = today and the 6 days before
 
-  const [settings, sales, products, categories, receivables, payables] = await Promise.all([
-    db.settings.findUniqueOrThrow({ where: { id: 1 } }),
+  const [shop, sales, products, categories, receivables, payables] = await Promise.all([
+    getShop(),
     db.sale.findMany({
       where: { ts: { gte: dayStart(from) } },
       include: {
@@ -97,8 +100,8 @@ export async function reportData(days: 7 | 30) {
   const openPay = payables.filter((b) => b.status === 'open');
 
   return {
-    shopName: settings.shopName,
-    currency: settings.currency,
+    shopName: shop.shopName,
+    currency: shop.currency,
     days,
     from,
     to,
@@ -118,7 +121,8 @@ export async function reportData(days: 7 | 30) {
     topItems,
     stockByCategory,
 
-    // The long lists below are only used by the Excel/PDF files
+    // Everything below (names starting with _) is only used by the Excel/PDF files
+    _shop: shop,
     _sales: sales.map((s) => ({
       day: todayKigali(s.ts),
       time: kigaliTime(s.ts),
@@ -132,17 +136,17 @@ export async function reportData(days: 7 | 30) {
       profit: profitOf(s),
       payment: paysText(s.payments),
       customer: s.customer?.name ?? '',
-      status: s.status,
+      status: STATUS[s.status],
       by: s.by.name,
     })),
     _products: products,
     _receivables: receivables.map((r) => ({
       label: receivableLabel(r.number), who: r.customer.name, for: `${saleLabel(r.sale.number)} ${r.sale.product.name}`,
-      amount: r.amount, due: todayKigali(r.due), status: dueText(r.status, r.due),
+      amount: r.amount, due: todayKigali(r.due), open: r.status === 'open', status: dueText(r.status, r.due),
     })),
     _payables: payables.map((b) => ({
       label: payableLabel(b.number), who: b.supplier.name, for: `${stockLabel(b.stockEntry.number)} ${b.stockEntry.product.name}`,
-      amount: b.amount, due: todayKigali(b.due), status: dueText(b.status, b.due),
+      amount: b.amount, due: todayKigali(b.due), open: b.status === 'open', status: dueText(b.status, b.due),
     })),
   };
 }
@@ -160,6 +164,6 @@ function dueText(status: string, due: Date) {
 
 // The summary as the apps get it from GET /reports/summary (without the long lists)
 export function summaryOnly(r: ReportData) {
-  const { _sales, _products, _receivables, _payables, ...summary } = r;
+  const { _shop, _sales, _products, _receivables, _payables, ...summary } = r;
   return summary;
 }

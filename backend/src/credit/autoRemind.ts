@@ -1,8 +1,8 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { db } from './db';
-import { daysUntil } from './dates';
-import { receivableLabel } from './labels';
-import { sendMessage, reminderText } from './messages';
+import { db } from '../shared/db';
+import { daysUntil } from '../shared/dates';
+import { receivableLabel } from '../shared/labels';
+import { sendMessage, reminderText } from '../messages/messages';
 
 // If "automatic SMS" is on in Settings, text each customer once
 // when their credit comes within `remindDays` of the due date.

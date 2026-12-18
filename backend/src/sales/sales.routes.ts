@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify';
-import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { currentUserId } from '../currentUser';
-import { zPays, checkSplit, creditPart, paysText, type Pay } from '../payments';
-import { saleLabel, receivableLabel, rwf } from '../labels';
-import { addDays, dayStart, dayEnd } from '../dates';
-import { zPhone } from '../phone';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { currentUserId } from '../shared/currentUser';
+import { zPays, checkSplit, creditPart, paysText, type Pay } from '../shared/payments';
+import { saleLabel, rwf } from '../shared/labels';
+import { addDays, dayStart, dayEnd } from '../shared/dates';
+import { withDetails, present, findSale } from './sale.view';
 
 // ---------- What requests must look like ----------
 
@@ -35,39 +35,8 @@ const ListQuery = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), // shop day, YYYY-MM-DD
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   status: z.enum(['ok', 'adjusted', 'reversed']).optional(),
-  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  ...pageFields,
 });
-
-// ---------- Reading a sale the way the apps want it ----------
-
-const withDetails = {
-  product: { select: { code: true, name: true, size: true, color: true } },
-  customer: { select: { name: true, phone: true } },
-  by: { select: { name: true } },
-  payments: { select: { method: true, amount: true } },
-  receivable: { select: { number: true, status: true, due: true } },
-} satisfies Prisma.SaleInclude;
-
-type SaleRow = Prisma.SaleGetPayload<{ include: typeof withDetails }>;
-
-function present(s: SaleRow) {
-  const { by, receivable, ...rest } = s;
-  return {
-    ...rest,
-    label: saleLabel(s.number),
-    amount: s.qty * s.price, // what the customer pays
-    profit: (s.price - s.cost) * s.qty, // always computed, never typed
-    bargain: s.price < s.listPrice,
-    byUserName: by.name,
-    receivable: receivable ? { ...receivable, label: receivableLabel(receivable.number) } : null,
-  };
-}
-
-async function findSale(id: string) {
-  const s = await db.sale.findUnique({ where: { id }, include: withDetails });
-  if (!s) throw new AppError(404, 'NOT_FOUND', 'Sale not found');
-  return s;
-}
 
 // The price rules, used by "new sale" and "correct sale"
 function checkPrice(price: number, product: { min: number; code: string }) {
@@ -90,16 +59,16 @@ async function checkCustomer(pays: Pay[], customerId?: string) {
 export async function saleRoutes(app: FastifyInstance) {
   app.get('/sales', async (req) => {
     const q = ListQuery.parse(req.query);
-    const items = await db.sale.findMany({
+    const rows = await db.sale.findMany({
       where: {
         status: q.status,
         ts: { gte: q.from ? dayStart(q.from) : undefined, lte: q.to ? dayEnd(q.to) : undefined },
       },
       include: withDetails,
-      orderBy: { ts: 'desc' },
-      take: q.limit,
+      orderBy: [{ ts: 'desc' }, { id: 'desc' }],
+      ...pageArgs(q),
     });
-    return { items: items.map(present) };
+    return toPage(rows, q, present);
   });
 
   app.get('/sales/:id', async (req) => {
@@ -282,28 +251,5 @@ export async function saleRoutes(app: FastifyInstance) {
       });
     });
     return present(await findSale(id));
-  });
-
-  // ----- Receipt by SMS or WhatsApp (pretend-send for now: printed in the server window) -----
-  app.post('/sales/:id/receipt', async (req) => {
-    const { id } = req.params as { id: string };
-    const { via, to } = z.object({ via: z.enum(['sms', 'whatsapp']), to: zPhone }).parse(req.body);
-    const s = await findSale(id);
-    const settings = await db.settings.findUnique({ where: { id: 1 } });
-
-    const p = s.product;
-    const lines = [
-      settings?.shopName ?? 'Ndeba',
-      `Receipt ${saleLabel(s.number)} · ${s.ts.toLocaleString('en-GB', { timeZone: 'Africa/Kigali' })}`,
-      `${[p.name, p.size, p.color].filter(Boolean).join(' ')}: ${s.qty} x ${s.price.toLocaleString('en-US')} = ${rwf(s.qty * s.price)}`,
-      ...(s.price < s.listPrice ? [`You saved ${rwf((s.listPrice - s.price) * s.qty)}`] : []),
-      `Paid: ${paysText(s.payments)}`,
-      `Served by ${s.by.name.split(' ')[0]}. Thank you!`,
-    ];
-    const message = lines.join('\n');
-    app.log.info({ via, to, message }, 'RECEIPT (not really sent yet)');
-
-    await db.sale.update({ where: { id }, data: { receipt: { via, to, ts: new Date().toISOString() } } });
-    return { sale: present(await findSale(id)), message };
   });
 }

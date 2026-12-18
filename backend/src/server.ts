@@ -1,18 +1,21 @@
 import Fastify from 'fastify';
 import { ZodError } from 'zod';
-import { db } from './db';
-import { AppError } from './errors';
-import { categoryRoutes } from './routes/categories';
-import { productRoutes } from './routes/products';
-import { supplierRoutes } from './routes/suppliers';
-import { customerRoutes } from './routes/customers';
-import { saleRoutes } from './routes/sales';
-import { stockRoutes } from './routes/stock';
-import { creditRoutes } from './routes/credit';
-import { cashRoutes } from './routes/cash';
-import { reportRoutes } from './routes/reports';
-import { syncRoutes } from './routes/sync';
-import { startAutoRemind } from './autoRemind';
+import { db } from './shared/db';
+import { AppError } from './shared/errors';
+import { categoryRoutes } from './products/categories.routes';
+import { productRoutes } from './products/products.routes';
+import { supplierRoutes } from './contacts/suppliers.routes';
+import { customerRoutes } from './contacts/customers.routes';
+import { saleRoutes } from './sales/sales.routes';
+import { stockRoutes } from './stock/stock.routes';
+import { creditRoutes } from './credit/credit.routes';
+import { cashRoutes } from './cash/cash.routes';
+import { reportRoutes } from './reports/reports.routes';
+import { syncRoutes } from './sync/sync.routes';
+import { settingsRoutes } from './settings/settings.routes';
+import { activityRoutes } from './activity/activity.routes';
+import { receiptRoutes } from './receipts/receipts.routes';
+import { startAutoRemind } from './credit/autoRemind';
 
 const app = Fastify({ logger: true });
 
@@ -48,6 +51,9 @@ app.register(creditRoutes);
 app.register(cashRoutes);
 app.register(reportRoutes);
 app.register(syncRoutes);
+app.register(settingsRoutes);
+app.register(activityRoutes);
+app.register(receiptRoutes);
 
 const port = Number(process.env.PORT ?? 4000);
 app

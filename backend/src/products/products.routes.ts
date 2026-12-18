@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { currentUserId } from '../currentUser';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { currentUserId } from '../shared/currentUser';
 
 // ---------- Helpers ----------
 
@@ -28,6 +29,9 @@ function suggestMin(cost: number, sell: number): number {
   return Math.min(sell, Math.max(cost + 100, Math.round((sell * 0.85) / 500) * 500));
 }
 
+// low: true = time to order more
+const withLow = <P extends { qty: number; reorderLevel: number }>(p: P) => ({ ...p, low: p.qty <= p.reorderLevel });
+
 // ---------- What requests must look like ----------
 
 const money = z.number().int().min(0);
@@ -52,25 +56,43 @@ const ListQuery = z.object({
   q: z.string().trim().optional(), // search name or code
   categoryId: z.string().optional(),
   low: z.enum(['true', 'false']).optional(), // only items at or below reorder level
+  ...pageFields,
 });
 
 // ---------- Routes ----------
 
 export async function productRoutes(app: FastifyInstance) {
   app.get('/products', async (req) => {
-    const { q, categoryId, low } = ListQuery.parse(req.query);
-    let items = await db.product.findMany({
+    const query = ListQuery.parse(req.query);
+    const { q, categoryId, low } = query;
+    const rows = await db.product.findMany({
       where: {
         categoryId,
+        qty: low === 'true' ? { lte: db.product.fields.reorderLevel } : undefined,
         OR: q
           ? [{ name: { contains: q, mode: 'insensitive' } }, { code: { contains: q, mode: 'insensitive' } }]
           : undefined,
       },
       include: { category: { select: { name: true, shape: true } } },
-      orderBy: { code: 'asc' },
+      orderBy: [{ code: 'asc' }, { id: 'asc' }],
+      ...pageArgs(query),
     });
-    if (low === 'true') items = items.filter((p) => p.qty <= p.reorderLevel);
-    return { items };
+    return toPage(rows, query, withLow);
+  });
+
+  // The code a new item in this category will get, shown on the "New item" form
+  app.get('/products/next-code', async (req) => {
+    const { categoryId } = z.object({ categoryId: z.string() }).parse(req.query);
+    const category = await db.category.findUnique({ where: { id: categoryId } });
+    if (!category) throw new AppError(404, 'NOT_FOUND', 'Category not found');
+    return { code: await nextCode(category.codePrefix) };
+  });
+
+  app.get('/products/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const item = await db.product.findUnique({ where: { id }, include: { category: { select: { name: true, shape: true } } } });
+    if (!item) throw new AppError(404, 'NOT_FOUND', 'Item not found');
+    return withLow(item);
   });
 
   // Staff type a code on the phone

@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { currentUserId } from '../currentUser';
-import { zPays, checkSplit, creditPart, paysText } from '../payments';
-import { stockLabel, payableLabel } from '../labels';
-import { addDays, dayStart, dayEnd } from '../dates';
-import { addToAverage, removeFromAverage } from '../average';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { currentUserId } from '../shared/currentUser';
+import { zPays, checkSplit, creditPart, paysText } from '../shared/payments';
+import { stockLabel, payableLabel } from '../shared/labels';
+import { addDays, dayStart, dayEnd } from '../shared/dates';
+import { addToAverage, removeFromAverage } from './average';
 
 // ---------- What requests must look like ----------
 
@@ -32,7 +33,7 @@ const CorrectEntry = z.object({
 const ListQuery = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  ...pageFields,
 });
 
 // ---------- Reading an entry the way the apps want it ----------
@@ -69,13 +70,13 @@ async function findEntry(id: string) {
 export async function stockRoutes(app: FastifyInstance) {
   app.get('/stock-entries', async (req) => {
     const q = ListQuery.parse(req.query);
-    const items = await db.stockEntry.findMany({
+    const rows = await db.stockEntry.findMany({
       where: { ts: { gte: q.from ? dayStart(q.from) : undefined, lte: q.to ? dayEnd(q.to) : undefined } },
       include: withDetails,
-      orderBy: { ts: 'desc' },
-      take: q.limit,
+      orderBy: [{ ts: 'desc' }, { id: 'desc' }],
+      ...pageArgs(q),
     });
-    return { items: items.map(present) };
+    return toPage(rows, q, present);
   });
 
   app.get('/stock-entries/:id', async (req) => {

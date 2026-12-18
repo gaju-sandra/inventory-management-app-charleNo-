@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { currentUserId } from '../currentUser';
-import { cashLabel, rwf } from '../labels';
-import { todayKigali } from '../dates';
-import { expectedCash, DENOMINATIONS } from '../till';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { currentUserId } from '../shared/currentUser';
+import { cashLabel, rwf } from '../shared/labels';
+import { todayKigali } from '../shared/dates';
+import { expectedCash, DENOMINATIONS } from './till';
 
 const zDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-18');
 
@@ -33,7 +34,7 @@ const NewCount = z
 const ListQuery = z.object({
   from: zDay.optional(),
   to: zDay.optional(),
-  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  ...pageFields,
 });
 
 const withDetails = { by: { select: { name: true } } } satisfies Prisma.CashCountInclude;
@@ -62,7 +63,7 @@ export async function cashRoutes(app: FastifyInstance) {
 
   app.get('/cash-counts', async (req) => {
     const q = ListQuery.parse(req.query);
-    const items = await db.cashCount.findMany({
+    const rows = await db.cashCount.findMany({
       where: {
         day: {
           gte: q.from ? new Date(q.from) : undefined,
@@ -70,10 +71,10 @@ export async function cashRoutes(app: FastifyInstance) {
         },
       },
       include: withDetails,
-      orderBy: { ts: 'desc' },
-      take: q.limit,
+      orderBy: [{ ts: 'desc' }, { id: 'desc' }],
+      ...pageArgs(q),
     });
-    return { items: items.map(present) };
+    return toPage(rows, q, present);
   });
 
   // ----- Count the cash at the end of the day -----

@@ -1,5 +1,5 @@
-import { db } from './db';
-import { dayStart, dayEnd } from './dates';
+import { db } from '../shared/db';
+import { dayStart, dayEnd } from '../shared/dates';
 
 // Notes and coins a person can count in the till (RWF)
 export const DENOMINATIONS = [5000, 2000, 1000, 500, 100, 50, 20, 10] as const;

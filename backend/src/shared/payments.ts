@@ -28,8 +28,8 @@ export function checkSplit(pays: Pay[], total: number): Pay[] {
 export const creditPart = (pays: Pay[]) => pays.find((p) => p.method === 'credit')?.amount ?? 0;
 
 // "Cash 5,000 + MTN 3,000"
-const NAMES: Record<PayMethod, string> = {
+export const METHOD_NAMES: Record<PayMethod, string> = {
   cash: 'Cash', airtel: 'Airtel Money', mtn: 'MTN MoMo', bank: 'Bank', credit: 'On credit',
 };
 export const paysText = (pays: Pay[]) =>
-  pays.map((p) => `${NAMES[p.method]} ${p.amount.toLocaleString('en-US')}`).join(' + ');
+  pays.map((p) => `${METHOD_NAMES[p.method]} ${p.amount.toLocaleString('en-US')}`).join(' + ');

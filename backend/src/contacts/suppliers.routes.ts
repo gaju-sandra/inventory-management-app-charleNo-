@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { zPhone } from '../phone';
-import { currentUserId } from '../currentUser';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { zPhone } from '../shared/phone';
+import { currentUserId } from '../shared/currentUser';
 
 const NewSupplier = z.object({
   name: z.string().trim().min(2),
@@ -15,27 +16,27 @@ const EditSupplier = NewSupplier.partial();
 export async function supplierRoutes(app: FastifyInstance) {
   // List, with what we still owe each one
   app.get('/suppliers', async (req) => {
-    const { q } = z.object({ q: z.string().trim().optional() }).parse(req.query);
-    const items = await db.supplier.findMany({
+    const query = z.object({ q: z.string().trim().optional(), ...pageFields }).parse(req.query);
+    const { q } = query;
+    const rows = await db.supplier.findMany({
       where: q
         ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { phone: { contains: q } }] }
         : undefined,
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      ...pageArgs(query),
       include: { payables: { where: { status: 'open' }, select: { amount: true } } },
     });
-    return {
-      items: items.map(({ payables, ...s }) => ({
-        ...s,
-        weOwe: payables.reduce((sum, p) => sum + p.amount, 0),
-      })),
-    };
+    return toPage(rows, query, ({ payables, ...s }) => ({
+      ...s,
+      weOwe: payables.reduce((sum, p) => sum + p.amount, 0),
+    }));
   });
 
   app.post('/suppliers', async (req, reply) => {
     const body = NewSupplier.parse(req.body);
     // Entered once: refuse a second supplier with the same name
     const clash = await db.supplier.findFirst({ where: { name: { equals: body.name, mode: 'insensitive' } } });
-    if (clash) throw new AppError(409, 'EXISTS', `Supplier "${clash.name}" already exists`);
+    if (clash) throw new AppError(409, 'DUPLICATE', `Supplier "${clash.name}" already exists`);
 
     const item = await db.supplier.create({ data: body });
     return reply.status(201).send(item);

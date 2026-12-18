@@ -43,6 +43,19 @@ model Settings {
   float      Int     @default(20000) // cash left in the till each morning
   remindDays Int     @default(2)
   autoSms    Boolean @default(false)
+
+  // How receipts and reports look
+  address     String?
+  phone       String?
+  color       String  @default("#4B3BE0") // the shop's colour
+  receiptNote String? @default("Thank you for shopping with us!")
+}
+
+// The logo lives in its own table, so reading the settings stays light
+model Logo {
+  id   Int    @id @default(1) // always one row
+  type String // image/png or image/jpeg
+  data Bytes
 }
 
 model User {

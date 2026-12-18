@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { todayKigali } from '../dates';
+import { db } from '../shared/db';
+import { todayKigali } from '../shared/dates';
 
 // ---------- POST /sync: the phone sends what it did while offline ----------
 //

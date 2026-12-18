@@ -1,14 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { currentUserId } from '../currentUser';
-import { zPays, checkSplit, paysText } from '../payments';
-import { receivableLabel, payableLabel, saleLabel, stockLabel } from '../labels';
-import { daysUntil } from '../dates';
-import { sendMessage, reminderText } from '../messages';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { currentUserId } from '../shared/currentUser';
+import { zPays, checkSplit, paysText } from '../shared/payments';
+import { receivableLabel, payableLabel, saleLabel, stockLabel } from '../shared/labels';
+import { daysUntil } from '../shared/dates';
+import { sendMessage, reminderText } from '../messages/messages';
 
-const StatusQuery = z.object({ status: z.enum(['open', 'paid', 'cancelled']).optional() });
+const StatusQuery = z.object({ status: z.enum(['open', 'paid', 'cancelled']).optional(), ...pageFields });
 
 // Paying back credit: cash, MoMo or bank, never "credit" again
 const PayBody = z.object({
@@ -23,23 +24,22 @@ export async function creditRoutes(app: FastifyInstance) {
   // ================= Customers who owe the shop =================
 
   app.get('/receivables', async (req) => {
-    const { status } = StatusQuery.parse(req.query);
-    const items = await db.receivable.findMany({
-      where: { status },
+    const q = StatusQuery.parse(req.query);
+    const rows = await db.receivable.findMany({
+      where: { status: q.status },
       include: {
         customer: { select: { name: true, phone: true } },
         sale: { select: { number: true, qty: true, product: { select: { code: true, name: true } } } },
       },
-      orderBy: { due: 'asc' }, // soonest first
+      orderBy: [{ due: 'asc' }, { id: 'asc' }], // soonest first
+      ...pageArgs(q),
     });
-    return {
-      items: items.map((r) => ({
-        ...r,
-        label: receivableLabel(r.number),
-        saleLabel: saleLabel(r.sale.number),
-        daysLeft: daysUntil(r.due),
-      })),
-    };
+    return toPage(rows, q, (r) => ({
+      ...r,
+      label: receivableLabel(r.number),
+      saleLabel: saleLabel(r.sale.number),
+      daysLeft: daysUntil(r.due),
+    }));
   });
 
   // The customer pays back
@@ -96,23 +96,22 @@ export async function creditRoutes(app: FastifyInstance) {
   // ================= Suppliers the shop owes =================
 
   app.get('/payables', async (req) => {
-    const { status } = StatusQuery.parse(req.query);
-    const items = await db.payable.findMany({
-      where: { status },
+    const q = StatusQuery.parse(req.query);
+    const rows = await db.payable.findMany({
+      where: { status: q.status },
       include: {
         supplier: { select: { name: true, phone: true } },
         stockEntry: { select: { number: true, qty: true, product: { select: { code: true, name: true } } } },
       },
-      orderBy: { due: 'asc' },
+      orderBy: [{ due: 'asc' }, { id: 'asc' }],
+      ...pageArgs(q),
     });
-    return {
-      items: items.map((b) => ({
-        ...b,
-        label: payableLabel(b.number),
-        stockLabel: stockLabel(b.stockEntry.number),
-        daysLeft: daysUntil(b.due),
-      })),
-    };
+    return toPage(rows, q, (b) => ({
+      ...b,
+      label: payableLabel(b.number),
+      stockLabel: stockLabel(b.stockEntry.number),
+      daysLeft: daysUntil(b.due),
+    }));
   });
 
   // The shop pays a supplier bill

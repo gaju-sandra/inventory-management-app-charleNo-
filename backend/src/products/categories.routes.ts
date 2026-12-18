@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
 
 const SHAPES = ['tee', 'shirt', 'trousers', 'dress', 'skirt', 'jacket', 'shoes', 'bag', 'hat', 'other'] as const;
 
@@ -17,7 +17,7 @@ export async function categoryRoutes(app: FastifyInstance) {
       orderBy: { name: 'asc' },
       include: { _count: { select: { products: true } } }, // how many items in each
     });
-    return { items };
+    return { items, nextCursor: null }; // a short list, always sent whole
   });
 
   app.post('/categories', async (req, reply) => {
@@ -29,7 +29,7 @@ export async function categoryRoutes(app: FastifyInstance) {
     const clash = await db.category.findFirst({
       where: { OR: [{ name: { equals: body.name, mode: 'insensitive' } }, { codePrefix }] },
     });
-    if (clash) throw new AppError(409, 'EXISTS', `"${clash.name}" (${clash.codePrefix}) already exists`);
+    if (clash) throw new AppError(409, 'DUPLICATE', `"${clash.name}" (${clash.codePrefix}) already exists`);
 
     const item = await db.category.create({ data: { name: body.name, shape: body.shape, codePrefix } });
     return reply.status(201).send(item);

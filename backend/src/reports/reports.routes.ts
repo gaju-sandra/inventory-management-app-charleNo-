@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { reportData, summaryOnly } from '../report';
-import { toExcel, toPdf } from '../exports';
+import { reportData, summaryOnly } from './report.data';
+import { reportExcel } from './report.excel';
+import { reportPdf } from './report.pdf';
+import { slug } from '../settings/shop';
 
 // ?days=7 or ?days=30 (default 7)
 const Query = z.object({ days: z.enum(['7', '30']).default('7').transform((d) => Number(d) as 7 | 30) });
@@ -18,8 +20,8 @@ export async function reportRoutes(app: FastifyInstance) {
     const r = await reportData(days);
     return reply
       .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-      .header('Content-Disposition', `attachment; filename="ndeba-report-${days}d-${r.to}.xlsx"`)
-      .send(await toExcel(r));
+      .header('Content-Disposition', `attachment; filename="${slug(r.shopName)}-report-${days}d-${r.to}.xlsx"`)
+      .send(await reportExcel(r));
   });
 
   // Download as PDF, to print or send
@@ -28,7 +30,7 @@ export async function reportRoutes(app: FastifyInstance) {
     const r = await reportData(days);
     return reply
       .header('Content-Type', 'application/pdf')
-      .header('Content-Disposition', `attachment; filename="ndeba-report-${days}d-${r.to}.pdf"`)
-      .send(await toPdf(r));
+      .header('Content-Disposition', `attachment; filename="${slug(r.shopName)}-report-${days}d-${r.to}.pdf"`)
+      .send(await reportPdf(r));
   });
 }

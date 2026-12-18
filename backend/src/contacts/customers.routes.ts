@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { db } from '../db';
-import { AppError } from '../errors';
-import { zPhone } from '../phone';
-import { currentUserId } from '../currentUser';
+import { db } from '../shared/db';
+import { AppError } from '../shared/errors';
+import { pageFields, pageArgs, toPage } from '../shared/paging';
+import { zPhone } from '../shared/phone';
+import { currentUserId } from '../shared/currentUser';
 
 const NewCustomer = z.object({
   name: z.string().trim().min(2),
@@ -14,20 +15,20 @@ const EditCustomer = NewCustomer.partial();
 export async function customerRoutes(app: FastifyInstance) {
   // List, with what each customer still owes the shop
   app.get('/customers', async (req) => {
-    const { q } = z.object({ q: z.string().trim().optional() }).parse(req.query);
-    const items = await db.customer.findMany({
+    const query = z.object({ q: z.string().trim().optional(), ...pageFields }).parse(req.query);
+    const { q } = query;
+    const rows = await db.customer.findMany({
       where: q
         ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { phone: { contains: q } }] }
         : undefined,
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      ...pageArgs(query),
       include: { receivables: { where: { status: 'open' }, select: { amount: true } } },
     });
-    return {
-      items: items.map(({ receivables, ...c }) => ({
-        ...c,
-        owes: receivables.reduce((sum, r) => sum + r.amount, 0),
-      })),
-    };
+    return toPage(rows, query, ({ receivables, ...c }) => ({
+      ...c,
+      owes: receivables.reduce((sum, r) => sum + r.amount, 0),
+    }));
   });
 
   app.post('/customers', async (req, reply) => {
@@ -35,7 +36,7 @@ export async function customerRoutes(app: FastifyInstance) {
     // Same phone = same person: refuse a duplicate
     if (body.phone) {
       const clash = await db.customer.findFirst({ where: { phone: body.phone } });
-      if (clash) throw new AppError(409, 'EXISTS', `${clash.name} already has ${body.phone}`);
+      if (clash) throw new AppError(409, 'DUPLICATE', `${clash.name} already has ${body.phone}`);
     }
     const item = await db.customer.create({ data: body });
     return reply.status(201).send(item);
