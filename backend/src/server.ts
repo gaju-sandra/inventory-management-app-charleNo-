@@ -9,6 +9,8 @@ import { customerRoutes } from './routes/customers';
 import { saleRoutes } from './routes/sales';
 import { stockRoutes } from './routes/stock';
 import { creditRoutes } from './routes/credit';
+import { cashRoutes } from './routes/cash';
+import { reportRoutes } from './routes/reports';
 import { startAutoRemind } from './autoRemind';
 
 const app = Fastify({ logger: true });
@@ -42,6 +44,8 @@ app.register(customerRoutes);
 app.register(saleRoutes);
 app.register(stockRoutes);
 app.register(creditRoutes);
+app.register(cashRoutes);
+app.register(reportRoutes);
 
 const port = Number(process.env.PORT ?? 4000);
 app

@@ -233,6 +233,7 @@ model CashCount {
   diff     Int // counted - expected
   note     String? // required by the API when diff is not 0
   notes    Json // { "5000": 3, "1000": 4, ... }
+  clientId String?  @unique // from the phone, so a retry is not saved twice
 }
 
 // ---------- Nothing is deleted: every change is written here ----------
